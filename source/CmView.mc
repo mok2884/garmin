@@ -12,12 +12,14 @@ import Toybox.Math;
 class CmView extends WatchUi.View {
 
     // ===== 色(ウォッチは64色なので、近い色を使う) =====
-    const C_RED = 0xFF0000;     // タイマー、Q、OAの札
-    const C_TXT = 0xAAAAAA;     // ふつうの行の文字
+    const C_TIMER = 0xFFFFFF;   // 上のタイマー(白)
+    const C_RED = 0xFF5050;     // Q
+    const C_BADGE = 0xFF3030;   // OAの札
+    const C_TXT = 0xE2E8F0;     // ふつうの行の文字(ほぼ白)
     const C_WHITE = 0xFFFFFF;   // OA中の行の文字
-    const C_BAND = 0x555555;    // OA中の行の帯
-    const C_DIM = 0x555555;     // 遅れている行、確定のOA中の時刻
-    const C_YEL = 0xFFFF00;     // 現場戻り
+    const C_BAND = 0x5B6472;    // OA中の行の帯
+    const C_DIM = 0x64748B;     // 遅れている行、確定のOA中の時刻、つながりの表示
+    const C_YEL = 0xFFF02A;     // 現場戻り
 
     // ===== 読んだデータ =====
     hidden var tOk = false;
@@ -459,6 +461,50 @@ class CmView extends WatchUi.View {
         dc.drawText(x, y, f, s, just | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
+    // 太く見せる: 同じ文字を少しずらして重ねて描く(ガーミンの文字は太字を選べないため)
+    function btxt(dc, x, y, f, s, col, just) {
+        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
+        var j = just | Graphics.TEXT_JUSTIFY_VCENTER;
+        dc.drawText(x, y, f, s, j);
+        dc.drawText(x + 1, y, f, s, j);
+        if (dc.getWidth() >= 360) {
+            dc.drawText(x, y + 1, f, s, j);
+            dc.drawText(x + 1, y + 1, f, s, j);
+        }
+    }
+
+    // 長さ(1'05" など)を、数字は数字用の文字(nf)、' と " はふつうの文字(mf)で組み立てる
+    function durParts(sec) {
+        var n = Math.round(sec).toNumber();
+        if (n < 0) {
+            n = 0;
+        }
+        if (n < 60) {
+            return [n.toString(), "\""];
+        }
+        return [(n / 60).toString(), "'", p2(n % 60), "\""];
+    }
+
+    function durW(dc, parts, nf, mf) {
+        var w = 0;
+        for (var i = 0; i < parts.size(); i++) {
+            w += tw(dc, parts[i], (i % 2 == 0) ? nf : mf) + 1;
+        }
+        return w;
+    }
+
+    // 右端 xR にそろえて描く
+    function drawDur(dc, xR, y, parts, nf, mf, col) {
+        var x = xR - durW(dc, parts, nf, mf);
+        var lift = dc.getFontHeight(nf) / 5; // ' と " は少し上に
+        for (var i = 0; i < parts.size(); i++) {
+            var num = (i % 2 == 0);
+            var f = num ? nf : mf;
+            btxt(dc, x, num ? y : y - (nf == mf ? 0 : lift), f, parts[i], col, Graphics.TEXT_JUSTIFY_LEFT);
+            x += tw(dc, parts[i], f) + 1;
+        }
+    }
+
     // ===== 描く =====
     function onUpdate(dc) {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
@@ -469,13 +515,13 @@ class CmView extends WatchUi.View {
         var sy = H / 260.0; // 260x260 を基準にした高さの倍率
         var t = tsec();
 
-        // --- タイマー ---
+        // --- タイマー(白、太く、なるべく大きく) ---
         var ty = (52 * sy).toNumber();
-        var tf = Graphics.FONT_NUMBER_MILD;
-        var cands = [Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE, Graphics.FONT_MEDIUM];
-        var maxW = 2 * halfW(dc, ty - 16 * sy) - 8;
+        var cands = [Graphics.FONT_NUMBER_HOT, Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE];
+        var tf = cands[cands.size() - 1];
+        var maxW = 2 * halfW(dc, ty - 14 * sy) - 10;
         for (var i = 0; i < cands.size(); i++) {
-            if (tw(dc, "88:88:88", cands[i]) <= maxW && dc.getFontHeight(cands[i]) <= 62 * sy) {
+            if (tw(dc, "88:88:88", cands[i]) <= maxW) {
                 tf = cands[i];
                 break;
             }
@@ -483,22 +529,22 @@ class CmView extends WatchUi.View {
         if (t == null) {
             txt(dc, cx, ty, tf, "--:--:--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
         } else {
-            txt(dc, cx, ty, tf, fmt(t), C_RED, Graphics.TEXT_JUSTIFY_CENTER);
+            btxt(dc, cx, ty, tf, fmt(t), C_TIMER, Graphics.TEXT_JUSTIFY_CENTER);
         }
 
         // --- CM の行(最大3) ---
-        var ys = [100, 142, 172];
-        var hs = [42, 28, 28];
+        var ys = [104, 146, 173];
+        var hs = [46, 26, 26];
         var n = rows.size() < 3 ? rows.size() : 3;
         if (got && n == 0) {
             txt(dc, cx, (120 * sy).toNumber(), Graphics.FONT_SMALL, "--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
         }
         for (var i = 0; i < n; i++) {
-            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0);
+            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0, tf);
         }
 
         // --- 現場戻り(いちばん近いもの) ---
-        drawBack(dc, t, cx, (214 * sy).toNumber(), (193 * sy).toNumber());
+        drawBack(dc, t, cx, (212 * sy).toNumber(), (191 * sy).toNumber());
 
         // --- つながっていないとき ---
         if (!Config.DEMO) {
@@ -513,12 +559,12 @@ class CmView extends WatchUi.View {
                 } else {
                     d += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
                 }
-                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, d, C_TXT, Graphics.TEXT_JUSTIFY_CENTER);
+                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, d, C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
             }
         }
     }
 
-    function drawRow(dc, r, t, yc, h, big) {
+    function drawRow(dc, r, t, yc, h, big, tf) {
         var k = str(r["k"]);
         var st = str(r["st"]);
         var oa = st.equals("oa");
@@ -536,77 +582,83 @@ class CmView extends WatchUi.View {
         // OA中は帯
         if (oa) {
             dc.setColor(C_BAND, C_BAND);
-            dc.fillRoundedRectangle(x0 - 4, top, x1 - x0 + 8, h, 6);
+            dc.fillRoundedRectangle(x0 - 4, top, x1 - x0 + 8, h, 8);
         }
         if (qoa) {
-            var bw = tw(dc, "OA", Graphics.FONT_XTINY) + 6;
+            var bw = tw(dc, "OA", Graphics.FONT_XTINY) + 8;
             var bh = dc.getFontHeight(Graphics.FONT_XTINY) - 2;
-            dc.setColor(C_RED, C_RED);
-            dc.fillRoundedRectangle(x0, top - bh / 2 - 2, bw, bh, 3);
+            dc.setColor(C_BADGE, C_BADGE);
+            dc.fillRoundedRectangle(x0, top - bh / 2 - 2, bw, bh, 4);
             txt(dc, x0 + bw / 2, top - 2, Graphics.FONT_XTINY, "OA", C_WHITE, Graphics.TEXT_JUSTIFY_CENTER);
         }
 
         var f = Graphics.FONT_SMALL;
         var base = oa ? C_WHITE : (late ? C_DIM : C_TXT);
 
-        // 左: 時刻か Q。時刻の幅(8文字)は最初から取っておく
-        var lf = f;
-        if (tw(dc, "88:88:88", lf) > (x1 - x0) * 0.4) {
-            lf = Graphics.FONT_TINY;
-        }
-        var wL = tw(dc, "88:88:88", lf);
-        var left;
-        var lcol;
+        // 左: Q の行は「Q」だけ。時刻つきの行は時刻(8文字ぶんの幅を最初から取っておく)
+        var wL;
         if (k.equals("Q")) {
-            left = "Q";
-            lcol = late ? C_DIM : C_RED;
+            wL = tw(dc, "Q", f);
+            txt(dc, x0, yc, f, "Q", late ? C_DIM : C_RED, Graphics.TEXT_JUSTIFY_LEFT);
         } else {
-            var at = num(r["at"]);
-            left = at == null ? "--:--:--" : fmt(Math.round(at));
-            lcol = foa ? C_DIM : base;
-        }
-        txt(dc, x0, yc, lf, left, lcol, Graphics.TEXT_JUSTIFY_LEFT);
-
-        // 右: 長さ(OA中は残り)。「88'88"」が入る幅を最初から取っておく
-        var d = num(r["dur"]);
-        var right;
-        if (d == null) {
-            right = "--";
-        } else if (d == 0 && k.equals("F")) {
-            right = "";
-        } else if (oa) {
-            var rem = remainOf(r, t);
-            right = fD(rem > 0 ? Math.ceil(rem) : 0);
-        } else {
-            right = fD(d);
-        }
-        var rcands;
-        if (qoa && big) {
-            rcands = [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY];
-        } else if (oa) {
-            rcands = [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY];
-        } else {
-            rcands = [f, Graphics.FONT_TINY, Graphics.FONT_XTINY];
-        }
-        var wR = tw(dc, "88'88\"", oa ? Graphics.FONT_MEDIUM : f);
-        var rf = rcands[rcands.size() - 1];
-        for (var i = 0; i < rcands.size(); i++) {
-            if (tw(dc, right, rcands[i]) <= wR) {
-                rf = rcands[i];
-                break;
+            var lf = f;
+            if (tw(dc, "88:88:88", lf) > (x1 - x0) * 0.42) {
+                lf = Graphics.FONT_TINY;
             }
+            wL = tw(dc, "88:88:88", lf);
+            var at = num(r["at"]);
+            txt(dc, x0, yc, lf, at == null ? "--:--:--" : fmt(Math.round(at)), foa ? C_DIM : base, Graphics.TEXT_JUSTIFY_LEFT);
         }
-        txt(dc, x1, yc, rf, right, base, Graphics.TEXT_JUSTIFY_RIGHT);
 
-        // 真ん中: 名前。入らなければ後ろを切る
-        var nx0 = x0 + wL + 6;
+        // 右: 長さ(OA中は残り)。入る幅を最初から取っておく
+        var d = num(r["dur"]);
+        var wR;
+        if (oa && big) {
+            // OA中の残り: タイマーとほぼ同じ大きさの太い数字。入らなければ一段小さく
+            var nfs = [tf, Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE, Graphics.FONT_MEDIUM];
+            var lim = (x1 - x0) * 0.55;
+            var nf = nfs[nfs.size() - 1];
+            for (var i = 0; i < nfs.size(); i++) {
+                if (durW(dc, ["88", "'", "88", "\""], nfs[i], Graphics.FONT_LARGE) <= lim) {
+                    nf = nfs[i];
+                    break;
+                }
+            }
+            var mf = (nf == Graphics.FONT_LARGE || nf == Graphics.FONT_MEDIUM) ? nf : Graphics.FONT_LARGE;
+            wR = durW(dc, ["88", "'", "88", "\""], nf, mf);
+            if (d != null && !(d == 0 && k.equals("F"))) {
+                var rem = remainOf(r, t);
+                drawDur(dc, x1, yc, durParts(rem > 0 ? Math.ceil(rem) : 0), nf, mf, C_WHITE);
+            }
+        } else {
+            var right;
+            if (d == null) {
+                right = "--";
+            } else if (d == 0 && k.equals("F")) {
+                right = "";
+            } else if (oa) {
+                var rem = remainOf(r, t);
+                right = fD(rem > 0 ? Math.ceil(rem) : 0);
+            } else {
+                right = fD(d);
+            }
+            wR = tw(dc, "88'88\"", f);
+            var rf = f;
+            if (tw(dc, right, rf) > wR) {
+                rf = Graphics.FONT_TINY;
+            }
+            txt(dc, x1, yc, rf, right, base, Graphics.TEXT_JUSTIFY_RIGHT);
+        }
+
+        // 名前: 左の欄のすぐ右から。入らなければ後ろを切る
+        var nx0 = x0 + wL + (k.equals("Q") ? 10 : 12);
         var nx1 = x1 - wR - 6;
         var name = str(r["name"]);
         if (name.length() == 0) {
             name = "(名前なし)";
         }
         name = cut(dc, name, f, nx1 - nx0);
-        txt(dc, (nx0 + nx1) / 2, yc, f, name, base, Graphics.TEXT_JUSTIFY_CENTER);
+        txt(dc, nx0, yc, f, name, base, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
     function drawBack(dc, t, cx, yc, lineY) {
@@ -638,24 +690,29 @@ class CmView extends WatchUi.View {
         if (nx == null) {
             return;
         }
+        // 分:秒 の4桁(60分以上なら分がそのまま増える)
         var r = (nx - now).toLong().toNumber();
-        var v = (r >= 3600 ? (r / 3600).toString() + ":" : "") + p2((r % 3600) / 60) + ":" + p2(r % 60);
+        var v = p2(r / 60) + ":" + p2(r % 60);
 
         dc.setColor(C_BAND, C_BAND);
         var hw = halfW(dc, lineY) - 30;
         dc.drawLine(cx - hw, lineY, cx + hw, lineY);
 
         var lf = Graphics.FONT_XTINY;
-        var vf = Graphics.FONT_LARGE;
-        var maxW = 2 * halfW(dc, yc + dc.getFontHeight(vf) / 2) - 16;
+        var maxW = 2 * halfW(dc, yc + 14) - 20;
         var wl = tw(dc, "現場戻り", lf);
-        if (wl + 6 + tw(dc, v, vf) > maxW) {
-            vf = Graphics.FONT_MEDIUM;
+        var vfs = [Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE, Graphics.FONT_MEDIUM];
+        var vf = vfs[vfs.size() - 1];
+        for (var i = 0; i < vfs.size(); i++) {
+            if (wl + 8 + tw(dc, v, vfs[i]) <= maxW) {
+                vf = vfs[i];
+                break;
+            }
         }
         var wv = tw(dc, v, vf);
-        var x = cx - (wl + 6 + wv) / 2;
+        var x = cx - (wl + 8 + wv) / 2;
         txt(dc, x, yc, lf, "現場戻り", C_YEL, Graphics.TEXT_JUSTIFY_LEFT);
-        txt(dc, x + wl + 6, yc, vf, v, C_YEL, Graphics.TEXT_JUSTIFY_LEFT);
+        btxt(dc, x + wl + 8, yc, vf, v, C_YEL, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
     // ===== 見本のデータ(DEMO のときだけ。はみ出しの確認用) =====
@@ -667,9 +724,9 @@ class CmView extends WatchUi.View {
         everOk = true;
         rows = [
             {"k" => "Q", "st" => "oa", "name" => "PT 2", "dur" => 600, "how" => "T", "at" => tValue - 5},
-            {"k" => "F", "st" => "wait", "name" => "とても長い名前の確定がここに入ったとき", "at" => 86311, "dur" => 0},
+            {"k" => "F", "st" => "wait", "name" => "S2 とても長い名前の確定がここに入ったとき", "at" => 86311, "dur" => 0},
             {"k" => "Q", "st" => "wait", "name" => "PT 3", "dur" => 61}
         ];
-        cue = {"label" => "現場戻り", "target" => tValue + 3600 + 145};
+        cue = {"label" => "現場戻り", "target" => tValue + 145};
     }
 }
