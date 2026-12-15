@@ -3,6 +3,7 @@
     <iq:application id="6409184ef0af431dbfd78299b8aa8588" type="watch-app" name="@Strings.AppName" entry="CmApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="3.1.0">
         <iq:products>
             <iq:product id="vivoactive4"/>
+            <iq:product id="vivoactive5"/>
         </iq:products>
         <iq:permissions>
             <iq:uses-permission id="Communications"/>

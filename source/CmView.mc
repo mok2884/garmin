@@ -55,6 +55,10 @@ class CmView extends WatchUi.View {
     hidden var reqT0 = 0;
     hidden var myId = null;
     hidden var pingRtt = 0;
+    hidden var lastU = null;
+    hidden var pendU = null;
+    hidden var lastCm = 0;
+    hidden var syncRtt = 0; // 確認用: 時計を合わせたときの往復の時間
     hidden var pingT1 = 0;
     hidden var pingCode = null; // 確認用: 最後の ping の返事の番号
 
@@ -156,10 +160,10 @@ class CmView extends WatchUi.View {
             best = null;
             q = ["ping", "ping", "ping"];
         }
+        // ふだんは「cm が書き換わった印(u)」とタイマーだけ見る。印が変わったときだけ、cm をまるごと読む
+        q.addAll(["cmu", "timer"]);
         if (cycle % 3 == 1) {
-            q.addAll(["timer", "cm", "cue", "cueq"]);
-        } else {
-            q.add("cm");
+            q.addAll(["cue", "cueq"]);
         }
         queue = q;
         qi = 0;
@@ -199,6 +203,15 @@ class CmView extends WatchUi.View {
             }, method(:onResp));
             return;
         }
+        if (queue[qi].equals("cmu")) {
+            // cm の中の u だけ読む(数字だけの返事は受け取れないので、{"u": 数字} の形で読む)
+            var url = Config.DB_URL + "/" + Config.ROOM + "/cm.json";
+            Communications.makeWebRequest(url, {"orderBy" => "\"$key\"", "equalTo" => "\"u\""}, {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            }, method(:onResp));
+            return;
+        }
         if (queue[qi].equals("pingget")) {
             // 入った時刻を読み直す(数字だけの返事はウォッチが受け取れないので、{ID: 時刻} の形で読む)
             var url = Config.DB_URL + "/" + Config.ROOM + "/ping.json";
@@ -230,6 +243,27 @@ class CmView extends WatchUi.View {
                 queue = nq;
             }
             next();
+            return;
+        }
+        if (p.equals("cmu")) {
+            if (code == 200 || code == -400) {
+                everOk = true;
+                lastOk = System.getTimer();
+                var u = (code == 200 && data instanceof Dictionary) ? num(data["u"]) : null;
+                // 印が変わった、まだ一度も読んでいない、または30秒たった(念のため)ときだけ cm を読む
+                if (!got || u == null || lastU == null || u != lastU || System.getTimer() - lastCm > 30000) {
+                    pendU = u;
+                    var nq = queue.slice(0, qi);
+                    nq.add("cm");
+                    nq.addAll(queue.slice(qi, null));
+                    queue = nq;
+                }
+                dirty = true;
+                next();
+            } else {
+                busy = false;
+                dirty = true;
+            }
             return;
         }
         if (p.equals("pingget")) {
@@ -270,6 +304,7 @@ class CmView extends WatchUi.View {
         if (best[0] < 4000) { // ガーミンは通信の往復が長いので、4秒未満なら使う(cmview は 1.5秒)
             srvMs = best[1];
             srvTmr = best[2];
+            syncRtt = best[0];
             dirty = true;
         }
     }
@@ -290,6 +325,8 @@ class CmView extends WatchUi.View {
             }
         } else if (p.equals("cm")) {
             got = true;
+            lastU = pendU;
+            lastCm = System.getTimer();
             var out = [];
             if (data instanceof Dictionary) {
                 var rs = data["rows"];
@@ -461,12 +498,9 @@ class CmView extends WatchUi.View {
                 // 確認用(あとで消す): 版の番号と、時刻合わせの状態
                 var d = Config.VER + " ";
                 if (srvMs != null) {
-                    d += "同期" + best[0].toString() + "ms";
+                    d += "同期" + syncRtt.toString() + "ms";
                 } else {
                     d += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
-                }
-                if (best != null && srvMs == null) {
-                    d += " " + best[0].toString() + "ms";
                 }
                 txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, d, C_TXT, Graphics.TEXT_JUSTIFY_CENTER);
             }

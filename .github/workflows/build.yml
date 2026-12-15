@@ -34,8 +34,9 @@ jobs:
           mkdir -p out
           docker run --rm -v "$PWD":/app -v "$RUNNER_TEMP/demo":/demo -w /app --entrypoint /bin/bash ghcr.io/matco/connectiq-tester:latest -c '
             set -e
-            monkeyc -f monkey.jungle -d vivoactive4 -o out/cmview.prg -y key.der -l 0 -w
-            (cd /demo && monkeyc -f monkey.jungle -d vivoactive4 -o /app/out/demo.prg -y /app/key.der -l 0)
+            monkeyc -f monkey.jungle -d vivoactive5 -o out/cmview_va5.prg -y key.der -l 0 -w
+            monkeyc -f monkey.jungle -d vivoactive4 -o out/cmview_va4.prg -y key.der -l 0
+            (cd /demo && monkeyc -f monkey.jungle -d vivoactive5 -o /app/out/demo.prg -y /app/key.der -l 0)
             set +e
             apt-get update -qq >/dev/null 2>&1
             apt-get install -y -qq x11-apps imagemagick >/dev/null 2>&1
@@ -44,11 +45,11 @@ jobs:
             sleep 2
             simulator >/dev/null 2>&1 &
             sleep 8
-            monkeydo out/demo.prg vivoactive4 >/dev/null 2>&1 &
+            monkeydo out/demo.prg vivoactive5 >/dev/null 2>&1 &
             sleep 15
             xwd -root -silent | convert xwd:- out/demo.png
             pkill -f monkeydo; sleep 2
-            monkeydo out/cmview.prg vivoactive4 >/dev/null 2>&1 &
+            monkeydo out/cmview_va5.prg vivoactive5 >/dev/null 2>&1 &
             sleep 25
             xwd -root -silent | convert xwd:- out/live.png
             true
@@ -60,7 +61,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cmview-prg
-          path: out/cmview.prg
+          path: |
+            out/cmview_va5.prg
+            out/cmview_va4.prg
 
       - name: シミュレーターの画面
         uses: actions/upload-artifact@v4

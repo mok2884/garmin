@@ -5,5 +5,5 @@ module Config {
     // true にすると、Firebase を読まずに見本のデータで表示する(はみ出しの確認用)
     const DEMO = false;
     // 版の番号(確認用)
-    const VER = "v6";
+    const VER = "v7";
 }
