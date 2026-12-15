@@ -257,8 +257,8 @@ class CmView extends WatchUi.View {
         if (best == null || rtt < best[0]) {
             best = [rtt, S.toDouble() + rtt / 2.0d, t1];
         }
-        // 3回目のあと(または途中でも、十分速ければ)時計を合わせる
-        if (best[0] < 1500) {
+        // いちばん速かった返事で時計を合わせる
+        if (best[0] < 4000) { // ガーミンは通信の往復が長いので、4秒未満なら使う(cmview は 1.5秒)
             srvMs = best[1];
             srvTmr = best[2];
             dirty = true;
