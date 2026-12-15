@@ -337,8 +337,8 @@ class CmView extends WatchUi.View {
         }
 
         // --- CM の行(最大3) ---
-        var ys = [101, 140, 166];
-        var hs = [42, 26, 26];
+        var ys = [100, 142, 172];
+        var hs = [42, 28, 28];
         var n = rows.size() < 3 ? rows.size() : 3;
         if (got && n == 0) {
             txt(dc, cx, (120 * sy).toNumber(), Graphics.FONT_SMALL, "--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
@@ -348,7 +348,7 @@ class CmView extends WatchUi.View {
         }
 
         // --- 現場戻り(いちばん近いもの) ---
-        drawBack(dc, t, cx, (205 * sy).toNumber(), (184 * sy).toNumber());
+        drawBack(dc, t, cx, (214 * sy).toNumber(), (193 * sy).toNumber());
 
         // --- つながっていないとき ---
         if (!Config.DEMO) {
