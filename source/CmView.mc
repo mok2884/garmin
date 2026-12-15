@@ -54,8 +54,8 @@ class CmView extends WatchUi.View {
     hidden var best = null;
     hidden var reqT0 = 0;
     hidden var myId = null;
-    hidden var pingObj = false;
-    hidden var pingFail = 0;
+    hidden var pingRtt = 0;
+    hidden var pingT1 = 0;
     hidden var pingCode = null; // 確認用: 最後の ping の返事の番号
 
     function initialize() {
@@ -188,15 +188,23 @@ class CmView extends WatchUi.View {
             busy = false;
             return;
         }
-        reqT0 = System.getTimer();
         if (queue[qi].equals("ping")) {
-            // サーバーに今の時刻を入れてもらう(ping の下の、このウォッチ専用の場所だけ)
+            // cmview と同じ書き込み: ping の下の、このウォッチ専用の場所に「サーバーの今の時刻」を入れてもらう
+            reqT0 = System.getTimer();
             var url = Config.DB_URL + "/" + Config.ROOM + "/ping/" + did() + ".json";
-            var body = pingObj ? {"t" => {".sv" => "timestamp"}} : {".sv" => "timestamp"};
-            Communications.makeWebRequest(url, body, {
+            Communications.makeWebRequest(url, {".sv" => "timestamp"}, {
                 :method => Communications.HTTP_REQUEST_METHOD_PUT,
                 :headers => {"Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON},
-                :responseType => pingObj ? Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON : Communications.HTTP_RESPONSE_CONTENT_TYPE_TEXT_PLAIN
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            }, method(:onResp));
+            return;
+        }
+        if (queue[qi].equals("pingget")) {
+            // 入った時刻を読み直す(数字だけの返事はウォッチが受け取れないので、{ID: 時刻} の形で読む)
+            var url = Config.DB_URL + "/" + Config.ROOM + "/ping.json";
+            Communications.makeWebRequest(url, {"orderBy" => "\"$key\"", "equalTo" => "\"" + did() + "\""}, {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
             }, method(:onResp));
             return;
         }
@@ -211,6 +219,20 @@ class CmView extends WatchUi.View {
         var p = queue[qi];
         qi += 1;
         if (p.equals("ping")) {
+            pingCode = code;
+            // 書き込めたら(返事の中身は受け取れなくてもよい)、往復の時間を覚えて、すぐ読み直す
+            if (code == 200 || code == -400) {
+                pingRtt = System.getTimer() - reqT0;
+                pingT1 = System.getTimer();
+                var nq = queue.slice(0, qi);
+                nq.add("pingget");
+                nq.addAll(queue.slice(qi, null));
+                queue = nq;
+            }
+            next();
+            return;
+        }
+        if (p.equals("pingget")) {
             onPing(code, data);
             next();
             return;
@@ -232,34 +254,19 @@ class CmView extends WatchUi.View {
     }
 
     function onPing(code, data) {
-        var t1 = System.getTimer();
-        pingCode = code;
-        var S = null;
-        if (code == 200) {
-            if (data instanceof String) {
-                S = data.toLong();
-            } else if (data instanceof Dictionary) {
-                S = num(data["t"]);
-            } else {
-                S = num(data);
-            }
-        }
-        if (S == null) {
-            // 数字だけの返事を受け取れないときは、{"t": 時刻} の形に切り替える
-            pingFail += 1;
-            if (pingFail >= 3 && !pingObj) {
-                pingObj = true;
-                pingFail = 0;
-                lastSync = -100000;
-            }
+        if (code != 200 || !(data instanceof Dictionary)) {
+            pingCode = code;
             return;
         }
-        pingFail = 0;
-        var rtt = t1 - reqT0;
-        if (best == null || rtt < best[0]) {
-            best = [rtt, S.toDouble() + rtt / 2.0d, t1];
+        var S = num(data[did()]);
+        if (S == null) {
+            return;
         }
-        // いちばん速かった返事で時計を合わせる
+        var rtt = pingRtt;
+        if (best == null || rtt < best[0]) {
+            best = [rtt, S + rtt / 2.0d, pingT1];
+        }
+        // いちばん速かった往復で時計を合わせる
         if (best[0] < 4000) { // ガーミンは通信の往復が長いので、4秒未満なら使う(cmview は 1.5秒)
             srvMs = best[1];
             srvTmr = best[2];
