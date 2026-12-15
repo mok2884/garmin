@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -65,3 +68,14 @@ jobs:
           name: screenshots
           path: out/*.png
           if-no-files-found: ignore
+
+      - name: 見本データ版の画面だけ、shots ブランチに置く(本物のデータの画面は置かない)
+        if: always()
+        run: |
+          [ -f out/demo.png ] || exit 0
+          mkdir -p "$RUNNER_TEMP/shots" && cp out/demo.png "$RUNNER_TEMP/shots/"
+          cd "$RUNNER_TEMP/shots"
+          git init -q -b shots
+          git add demo.png
+          git -c user.name="github-actions" -c user.email="actions@github.com" commit -qm "demo screenshot"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots
