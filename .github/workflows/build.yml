@@ -22,17 +22,17 @@ jobs:
 
       - name: 見本データ版を用意する(はみ出しの確認用)
         run: |
-          mkdir -p demo
-          cp -r manifest.xml monkey.jungle resources source demo/
-          sed -i 's/const DEMO = false;/const DEMO = true;/' demo/source/Config.mc
+          mkdir -p "$RUNNER_TEMP/demo"
+          cp -r manifest.xml monkey.jungle resources source "$RUNNER_TEMP/demo/"
+          sed -i 's/const DEMO = false;/const DEMO = true;/' "$RUNNER_TEMP/demo/source/Config.mc"
 
       - name: 変換と、シミュレーターの画面の撮影
         run: |
           mkdir -p out
-          docker run --rm -v "$PWD":/app -w /app --entrypoint /bin/bash ghcr.io/matco/connectiq-tester:latest -c '
+          docker run --rm -v "$PWD":/app -v "$RUNNER_TEMP/demo":/demo -w /app --entrypoint /bin/bash ghcr.io/matco/connectiq-tester:latest -c '
             set -e
             monkeyc -f monkey.jungle -d vivoactive4 -o out/cmview.prg -y key.der -l 0 -w
-            (cd demo && monkeyc -f monkey.jungle -d vivoactive4 -o ../out/demo.prg -y ../key.der -l 0)
+            (cd /demo && monkeyc -f monkey.jungle -d vivoactive4 -o /app/out/demo.prg -y /app/key.der -l 0)
             set +e
             apt-get update -qq >/dev/null 2>&1
             apt-get install -y -qq x11-apps imagemagick >/dev/null 2>&1
