@@ -539,8 +539,18 @@ class CmView extends WatchUi.View {
         if (got && n == 0) {
             txt(dc, cx, (120 * sy).toNumber(), Graphics.FONT_SMALL, "--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
         }
+        // 文字の左端と右端は、いちばん下の行(いちばん狭い)に合わせて、縦にそろえる
+        var lastBot = (ys[2] + hs[2] / 2) * sy;
+        var hwMin = halfW(dc, lastBot);
+        var tx0 = cx - hwMin + 8;
+        var tx1 = cx + hwMin - 8;
+        // 2行目以降の文字の大きさは1つに決める(時刻8文字+名前+長さが入る大きさ)
+        var rf = Graphics.FONT_SMALL;
+        if (tw(dc, "88:88:88", rf) + tw(dc, "88'88\"", rf) + tw(dc, "PT 88", rf) + 24 > tx1 - tx0) {
+            rf = Graphics.FONT_TINY;
+        }
         for (var i = 0; i < n; i++) {
-            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0, tf);
+            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0, tf, tx0, tx1, rf);
         }
 
         // --- 現場戻り(いちばん近いもの) ---
@@ -564,7 +574,7 @@ class CmView extends WatchUi.View {
         }
     }
 
-    function drawRow(dc, r, t, yc, h, big, tf) {
+    function drawRow(dc, r, t, yc, h, big, tf, x0, x1, f) {
         var k = str(r["k"]);
         var st = str(r["st"]);
         var oa = st.equals("oa");
@@ -574,15 +584,14 @@ class CmView extends WatchUi.View {
 
         var top = yc - h / 2;
         var bot = yc + h / 2;
-        // 行の上と下のうち、画面のふちに近い方で幅を決める
-        var hw = halfW(dc, yc < dc.getHeight() / 2 ? top : bot);
-        var x0 = dc.getWidth() / 2 - hw + 8;
-        var x1 = dc.getWidth() / 2 + hw - 8;
 
-        // OA中は帯
+        // OA中は帯(帯だけは、その行で使える幅いっぱい)
         if (oa) {
+            var hw = halfW(dc, yc < dc.getHeight() / 2 ? top : bot);
+            var bx0 = dc.getWidth() / 2 - hw + 4;
+            var bx1 = dc.getWidth() / 2 + hw - 4;
             dc.setColor(C_BAND, C_BAND);
-            dc.fillRoundedRectangle(x0 - 4, top, x1 - x0 + 8, h, 8);
+            dc.fillRoundedRectangle(bx0, top, bx1 - bx0, h, 8);
         }
         if (qoa) {
             var bw = tw(dc, "OA", Graphics.FONT_XTINY) + 8;
@@ -592,7 +601,6 @@ class CmView extends WatchUi.View {
             txt(dc, x0 + bw / 2, top - 2, Graphics.FONT_XTINY, "OA", C_WHITE, Graphics.TEXT_JUSTIFY_CENTER);
         }
 
-        var f = Graphics.FONT_SMALL;
         var base = oa ? C_WHITE : (late ? C_DIM : C_TXT);
 
         // 左: Q の行は「Q」だけ。時刻つきの行は時刻(8文字ぶんの幅を最初から取っておく)
@@ -602,9 +610,6 @@ class CmView extends WatchUi.View {
             txt(dc, x0, yc, f, "Q", late ? C_DIM : C_RED, Graphics.TEXT_JUSTIFY_LEFT);
         } else {
             var lf = f;
-            if (tw(dc, "88:88:88", lf) > (x1 - x0) * 0.42) {
-                lf = Graphics.FONT_TINY;
-            }
             wL = tw(dc, "88:88:88", lf);
             var at = num(r["at"]);
             txt(dc, x0, yc, lf, at == null ? "--:--:--" : fmt(Math.round(at)), foa ? C_DIM : base, Graphics.TEXT_JUSTIFY_LEFT);
@@ -643,11 +648,7 @@ class CmView extends WatchUi.View {
                 right = fD(d);
             }
             wR = tw(dc, "88'88\"", f);
-            var rf = f;
-            if (tw(dc, right, rf) > wR) {
-                rf = Graphics.FONT_TINY;
-            }
-            txt(dc, x1, yc, rf, right, base, Graphics.TEXT_JUSTIFY_RIGHT);
+            txt(dc, x1, yc, f, right, base, Graphics.TEXT_JUSTIFY_RIGHT);
         }
 
         // 名前: 左の欄のすぐ右から。入らなければ後ろを切る
