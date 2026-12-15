@@ -1,0 +1,67 @@
+# ウォッチ用のファイル(cmview.prg)を作る。
+# 変換の道具は ghcr.io/matco/connectiq-tester(ガーミンのSDKと機種データ入り)を使う。
+# できたものは、この実行のページの一番下「Artifacts」からダウンロードする。
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 署名の鍵を作る(毎回作り直す。USBで入れるだけなので、これで足りる)
+        run: |
+          openssl genrsa -out /tmp/key.pem 4096
+          openssl pkcs8 -topk8 -inform PEM -outform DER -in /tmp/key.pem -out key.der -nocrypt
+
+      - name: 見本データ版を用意する(はみ出しの確認用)
+        run: |
+          mkdir -p demo
+          cp -r manifest.xml monkey.jungle resources source demo/
+          sed -i 's/const DEMO = false;/const DEMO = true;/' demo/source/Config.mc
+
+      - name: 変換と、シミュレーターの画面の撮影
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD":/app -w /app --entrypoint /bin/bash ghcr.io/matco/connectiq-tester:latest -c '
+            set -e
+            monkeyc -f monkey.jungle -d vivoactive4 -o out/cmview.prg -y key.der -l 0 -w
+            (cd demo && monkeyc -f monkey.jungle -d vivoactive4 -o ../out/demo.prg -y ../key.der -l 0)
+            set +e
+            apt-get update -qq >/dev/null 2>&1
+            apt-get install -y -qq x11-apps imagemagick >/dev/null 2>&1
+            export DISPLAY=:1
+            Xvfb :1 -screen 0 1280x1024x24 >/dev/null 2>&1 &
+            sleep 2
+            simulator >/dev/null 2>&1 &
+            sleep 8
+            monkeydo out/demo.prg vivoactive4 >/dev/null 2>&1 &
+            sleep 15
+            xwd -root -silent | convert xwd:- out/demo.png
+            pkill -f monkeydo; sleep 2
+            monkeydo out/cmview.prg vivoactive4 >/dev/null 2>&1 &
+            sleep 25
+            xwd -root -silent | convert xwd:- out/live.png
+            true
+          '
+          rm -f key.der
+          ls -la out
+
+      - name: ウォッチに入れるファイル
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmview-prg
+          path: out/cmview.prg
+
+      - name: シミュレーターの画面
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: out/*.png
+          if-no-files-found: ignore

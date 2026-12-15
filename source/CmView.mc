@@ -1,0 +1,516 @@
+import Toybox.Graphics;
+import Toybox.Lang;
+import Toybox.WatchUi;
+import Toybox.Communications;
+import Toybox.Time;
+import Toybox.System;
+import Toybox.Timer;
+import Toybox.Math;
+
+// 画面: 上にタイマー、その下に CM の行を3つ、いちばん下に現場戻りの残り
+class CmView extends WatchUi.View {
+
+    // ===== 色(ウォッチは64色なので、近い色を使う) =====
+    const C_RED = 0xFF0000;     // タイマー、Q、OAの札
+    const C_TXT = 0xAAAAAA;     // ふつうの行の文字
+    const C_WHITE = 0xFFFFFF;   // OA中の行の文字
+    const C_BAND = 0x555555;    // OA中の行の帯
+    const C_DIM = 0x555555;     // 遅れている行、確定のOA中の時刻
+    const C_YEL = 0xFFFF00;     // 現場戻り
+
+    // ===== 読んだデータ =====
+    hidden var tOk = false;
+    hidden var tRunning = false;
+    hidden var tBase = 0.0d;
+    hidden var tValue = 0.0d;
+    hidden var rows = [];
+    hidden var got = false;
+    hidden var cue = null;
+    hidden var cueq = null;
+    hidden var everOk = false;
+    hidden var lastOk = 0;
+
+    // ===== 読みに行く順番 =====
+    hidden var busy = false;
+    hidden var queue = [];
+    hidden var qi = 0;
+    hidden var cycle = 0;
+    hidden var lastFetch = -100000;
+
+    // ===== 時計(ウォッチの時計を1秒より細かく数える) =====
+    hidden var tick = null;
+    hidden var lastSec = null;
+    hidden var anchorMs = null;
+    hidden var anchorTmr = 0;
+    hidden var lastK1 = -1;
+    hidden var lastK2 = -1;
+    hidden var dirty = true;
+
+    function initialize() {
+        View.initialize();
+        if (Config.DEMO) {
+            demo();
+        }
+    }
+
+    function onShow() {
+        if (tick == null) {
+            tick = new Timer.Timer();
+            tick.start(method(:onTick), 250, true);
+        }
+        lastFetch = -100000;
+        dirty = true;
+    }
+
+    function onHide() {
+        stop();
+    }
+
+    function stop() {
+        if (tick != null) {
+            tick.stop();
+            tick = null;
+        }
+    }
+
+    // ===== 0.25秒ごと =====
+    function onTick() as Void {
+        var s = Time.now().value();
+        if (lastSec != null && s != lastSec) {
+            anchorMs = s.toDouble() * 1000.0d;
+            anchorTmr = System.getTimer();
+        }
+        lastSec = s;
+
+        var tm = System.getTimer();
+        if (!Config.DEMO) {
+            if (busy && tm - lastFetch > 15000) {
+                busy = false; // 返事が来ないまま止まったとき
+            }
+            if (!busy && tm - lastFetch >= 2000) {
+                lastFetch = tm;
+                startFetch();
+            }
+        }
+
+        // 表示の秒が変わったときだけ描き直す(電池のため)
+        var t = tsec();
+        var k1 = t == null ? -1 : t.toLong();
+        var k2 = (nowMs() / 1000.0d).toLong();
+        if (dirty || k1 != lastK1 || k2 != lastK2) {
+            lastK1 = k1;
+            lastK2 = k2;
+            dirty = false;
+            WatchUi.requestUpdate();
+        }
+    }
+
+    // ===== 時間 =====
+    function nowMs() {
+        if (anchorMs != null) {
+            return anchorMs + (System.getTimer() - anchorTmr).toDouble();
+        }
+        return Time.now().value().toDouble() * 1000.0d;
+    }
+
+    // タイマーの秒(cmview と同じ考え方)
+    function tsec() {
+        if (!tOk) {
+            return null;
+        }
+        var t = tRunning ? (nowMs() - tBase) / 1000.0d : tValue;
+        if (t < 0) {
+            t = 0.0d;
+        }
+        if (t > 359999) {
+            t = 359999.0d;
+        }
+        return t;
+    }
+
+    // ===== Firebase を読む(数秒おき。読むだけ) =====
+    function startFetch() as Void {
+        busy = true;
+        cycle += 1;
+        if (cycle % 3 == 1) {
+            queue = ["timer", "cm", "cue", "cueq"];
+        } else {
+            queue = ["cm"];
+        }
+        qi = 0;
+        next();
+    }
+
+    function next() as Void {
+        if (qi >= queue.size()) {
+            busy = false;
+            return;
+        }
+        var url = Config.DB_URL + "/" + Config.ROOM + "/" + queue[qi] + ".json";
+        Communications.makeWebRequest(url, null, {
+            :method => Communications.HTTP_REQUEST_METHOD_GET,
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        }, method(:onResp));
+    }
+
+    function onResp(code, data) as Void {
+        var p = queue[qi];
+        qi += 1;
+        // 空の場所は Firebase が null を返すので、-400 になることがある。それも「空」として受け取る
+        if (code == 200 || code == -400) {
+            if (code != 200) {
+                data = null;
+            }
+            everOk = true;
+            lastOk = System.getTimer();
+            apply(p, data);
+            dirty = true;
+            next();
+        } else {
+            busy = false; // つながらないときは、次の回にまた試す
+            dirty = true;
+        }
+    }
+
+    function apply(p, data) {
+        if (p.equals("timer")) {
+            tOk = true;
+            if (data instanceof Dictionary) {
+                tRunning = data["running"] == true;
+                var b = num(data["base"]);
+                var v = num(data["value"]);
+                tBase = b == null ? 0.0d : b;
+                tValue = v == null ? 0.0d : v;
+            } else {
+                tRunning = false;
+                tBase = 0.0d;
+                tValue = 0.0d;
+            }
+        } else if (p.equals("cm")) {
+            got = true;
+            var out = [];
+            if (data instanceof Dictionary) {
+                var rs = data["rows"];
+                if (rs instanceof Array) {
+                    for (var i = 0; i < rs.size(); i++) {
+                        if (rs[i] instanceof Dictionary) {
+                            out.add(rs[i]);
+                        }
+                    }
+                } else if (rs instanceof Dictionary) {
+                    for (var i = 0; i < 20; i++) {
+                        var r = rs[i.toString()];
+                        if (r == null) {
+                            r = rs[i];
+                        }
+                        if (r instanceof Dictionary) {
+                            out.add(r);
+                        }
+                    }
+                }
+            }
+            rows = out;
+        } else if (p.equals("cue")) {
+            cue = (data instanceof Dictionary) ? data : null;
+        } else if (p.equals("cueq")) {
+            cueq = (data instanceof Dictionary) ? data : null;
+        }
+    }
+
+    // 数字なら Double にする。数字でなければ null
+    function num(v) {
+        if (v instanceof Number || v instanceof Long || v instanceof Float || v instanceof Double) {
+            return v.toDouble();
+        }
+        return null;
+    }
+
+    function str(v) {
+        if (v == null) {
+            return "";
+        }
+        return v.toString();
+    }
+
+    // ===== 書き方(cmview と同じ) =====
+    function p2(n) {
+        return n.format("%02d");
+    }
+
+    function fmt(t) {
+        var n = t.toLong().toNumber();
+        return p2(n / 3600) + ":" + p2((n % 3600) / 60) + ":" + p2(n % 60);
+    }
+
+    function fD(s) {
+        if (s == null) {
+            return "--";
+        }
+        var n = Math.round(s).toNumber();
+        if (n < 0) {
+            n = 0;
+        }
+        if (n < 60) {
+            return n.toString() + "\"";
+        }
+        return (n / 60).toString() + "'" + p2(n % 60) + "\"";
+    }
+
+    function remainOf(r, t) {
+        var d = num(r["dur"]);
+        if (d == null) {
+            d = 0.0d;
+        }
+        var how = str(r["how"]);
+        if (how.equals("T")) {
+            var at = num(r["at"]);
+            if (t == null || at == null) {
+                return d;
+            }
+            return at + d - t;
+        }
+        var w0 = num(r["w0"]);
+        if (how.equals("W") && w0 != null) {
+            return d - (nowMs() - w0) / 1000.0d;
+        }
+        return d;
+    }
+
+    function isLate(r, t) {
+        if (!str(r["k"]).equals("F") || !str(r["st"]).equals("wait")) {
+            return false;
+        }
+        var at = num(r["at"]);
+        return at == null || (t != null && tRunning && at < t - 1);
+    }
+
+    // ===== 丸い画面で、その高さで使える左右の幅(半分) =====
+    function halfW(dc, y) {
+        var r = dc.getWidth() / 2.0;
+        var dy = y - dc.getHeight() / 2.0;
+        var v = r * r - dy * dy;
+        return v > 0 ? Math.sqrt(v) : 0;
+    }
+
+    function tw(dc, s, f) {
+        return dc.getTextWidthInPixels(s, f);
+    }
+
+    // 幅に入るまで後ろを切る
+    function cut(dc, s, f, w) {
+        while (s.length() > 0 && tw(dc, s, f) > w) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    function txt(dc, x, y, f, s, col, just) {
+        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x, y, f, s, just | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // ===== 描く =====
+    function onUpdate(dc) {
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
+        dc.clear();
+        var W = dc.getWidth();
+        var H = dc.getHeight();
+        var cx = W / 2;
+        var sy = H / 260.0; // 260x260 を基準にした高さの倍率
+        var t = tsec();
+
+        // --- タイマー ---
+        var ty = (52 * sy).toNumber();
+        var tf = Graphics.FONT_NUMBER_MILD;
+        var cands = [Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE, Graphics.FONT_MEDIUM];
+        var maxW = 2 * halfW(dc, ty - 16 * sy) - 8;
+        for (var i = 0; i < cands.size(); i++) {
+            if (tw(dc, "88:88:88", cands[i]) <= maxW && dc.getFontHeight(cands[i]) <= 62 * sy) {
+                tf = cands[i];
+                break;
+            }
+        }
+        if (t == null) {
+            txt(dc, cx, ty, tf, "--:--:--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
+        } else {
+            txt(dc, cx, ty, tf, fmt(t), C_RED, Graphics.TEXT_JUSTIFY_CENTER);
+        }
+
+        // --- CM の行(最大3) ---
+        var ys = [101, 140, 166];
+        var hs = [42, 26, 26];
+        var n = rows.size() < 3 ? rows.size() : 3;
+        if (got && n == 0) {
+            txt(dc, cx, (120 * sy).toNumber(), Graphics.FONT_SMALL, "--", C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
+        }
+        for (var i = 0; i < n; i++) {
+            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0);
+        }
+
+        // --- 現場戻り(いちばん近いもの) ---
+        drawBack(dc, t, cx, (205 * sy).toNumber(), (184 * sy).toNumber());
+
+        // --- つながっていないとき ---
+        if (!Config.DEMO) {
+            var off = !everOk || System.getTimer() - lastOk > 7000;
+            if (off) {
+                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, everOk ? "切断" : "接続中…", everOk ? C_RED : C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
+            }
+        }
+    }
+
+    function drawRow(dc, r, t, yc, h, big) {
+        var k = str(r["k"]);
+        var st = str(r["st"]);
+        var oa = st.equals("oa");
+        var qoa = oa && !k.equals("F");
+        var foa = oa && k.equals("F");
+        var late = isLate(r, t);
+
+        var top = yc - h / 2;
+        var bot = yc + h / 2;
+        // 行の上と下のうち、画面のふちに近い方で幅を決める
+        var hw = halfW(dc, yc < dc.getHeight() / 2 ? top : bot);
+        var x0 = dc.getWidth() / 2 - hw + 8;
+        var x1 = dc.getWidth() / 2 + hw - 8;
+
+        // OA中は帯
+        if (oa) {
+            dc.setColor(C_BAND, C_BAND);
+            dc.fillRoundedRectangle(x0 - 4, top, x1 - x0 + 8, h, 6);
+        }
+        if (qoa) {
+            var bw = tw(dc, "OA", Graphics.FONT_XTINY) + 6;
+            var bh = dc.getFontHeight(Graphics.FONT_XTINY) - 2;
+            dc.setColor(C_RED, C_RED);
+            dc.fillRoundedRectangle(x0, top - bh / 2 - 2, bw, bh, 3);
+            txt(dc, x0 + bw / 2, top - 2, Graphics.FONT_XTINY, "OA", C_WHITE, Graphics.TEXT_JUSTIFY_CENTER);
+        }
+
+        var f = Graphics.FONT_SMALL;
+        var base = oa ? C_WHITE : (late ? C_DIM : C_TXT);
+
+        // 左: 時刻か Q。時刻の幅(8文字)は最初から取っておく
+        var lf = f;
+        if (tw(dc, "88:88:88", lf) > (x1 - x0) * 0.4) {
+            lf = Graphics.FONT_TINY;
+        }
+        var wL = tw(dc, "88:88:88", lf);
+        var left;
+        var lcol;
+        if (k.equals("Q")) {
+            left = "Q";
+            lcol = late ? C_DIM : C_RED;
+        } else {
+            var at = num(r["at"]);
+            left = at == null ? "--:--:--" : fmt(Math.round(at));
+            lcol = foa ? C_DIM : base;
+        }
+        txt(dc, x0, yc, lf, left, lcol, Graphics.TEXT_JUSTIFY_LEFT);
+
+        // 右: 長さ(OA中は残り)。「88'88"」が入る幅を最初から取っておく
+        var d = num(r["dur"]);
+        var right;
+        if (d == null) {
+            right = "--";
+        } else if (d == 0 && k.equals("F")) {
+            right = "";
+        } else if (oa) {
+            var rem = remainOf(r, t);
+            right = fD(rem > 0 ? Math.ceil(rem) : 0);
+        } else {
+            right = fD(d);
+        }
+        var rcands;
+        if (qoa && big) {
+            rcands = [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY];
+        } else if (oa) {
+            rcands = [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY];
+        } else {
+            rcands = [f, Graphics.FONT_TINY, Graphics.FONT_XTINY];
+        }
+        var wR = tw(dc, "88'88\"", oa ? Graphics.FONT_MEDIUM : f);
+        var rf = rcands[rcands.size() - 1];
+        for (var i = 0; i < rcands.size(); i++) {
+            if (tw(dc, right, rcands[i]) <= wR) {
+                rf = rcands[i];
+                break;
+            }
+        }
+        txt(dc, x1, yc, rf, right, base, Graphics.TEXT_JUSTIFY_RIGHT);
+
+        // 真ん中: 名前。入らなければ後ろを切る
+        var nx0 = x0 + wL + 6;
+        var nx1 = x1 - wR - 6;
+        var name = str(r["name"]);
+        if (name.length() == 0) {
+            name = "(名前なし)";
+        }
+        name = cut(dc, name, f, nx1 - nx0);
+        txt(dc, (nx0 + nx1) / 2, yc, f, name, base, Graphics.TEXT_JUSTIFY_CENTER);
+    }
+
+    function drawBack(dc, t, cx, yc, lineY) {
+        if (t == null) {
+            return;
+        }
+        var now = t.toLong();
+        var nx = null;
+        var list = [];
+        if (cue instanceof Dictionary) {
+            list.add(cue);
+        }
+        if (cueq instanceof Dictionary) {
+            var vs = cueq.values();
+            for (var i = 0; i < vs.size(); i++) {
+                list.add(vs[i]);
+            }
+        }
+        for (var i = 0; i < list.size(); i++) {
+            var c = list[i];
+            if (!(c instanceof Dictionary)) {
+                continue;
+            }
+            var tg = num(c["target"]);
+            if (str(c["label"]).equals("現場戻り") && tg != null && tg > now && (nx == null || tg < nx)) {
+                nx = tg;
+            }
+        }
+        if (nx == null) {
+            return;
+        }
+        var r = (nx - now).toLong().toNumber();
+        var v = (r >= 3600 ? (r / 3600).toString() + ":" : "") + p2((r % 3600) / 60) + ":" + p2(r % 60);
+
+        dc.setColor(C_BAND, C_BAND);
+        var hw = halfW(dc, lineY) - 30;
+        dc.drawLine(cx - hw, lineY, cx + hw, lineY);
+
+        var lf = Graphics.FONT_XTINY;
+        var vf = Graphics.FONT_LARGE;
+        var maxW = 2 * halfW(dc, yc + dc.getFontHeight(vf) / 2) - 16;
+        var wl = tw(dc, "現場戻り", lf);
+        if (wl + 6 + tw(dc, v, vf) > maxW) {
+            vf = Graphics.FONT_MEDIUM;
+        }
+        var wv = tw(dc, v, vf);
+        var x = cx - (wl + 6 + wv) / 2;
+        txt(dc, x, yc, lf, "現場戻り", C_YEL, Graphics.TEXT_JUSTIFY_LEFT);
+        txt(dc, x + wl + 6, yc, vf, v, C_YEL, Graphics.TEXT_JUSTIFY_LEFT);
+    }
+
+    // ===== 見本のデータ(DEMO のときだけ。はみ出しの確認用) =====
+    function demo() {
+        tOk = true;
+        tRunning = false;
+        tValue = 23.0d * 3600 + 58 * 60 + 2;
+        got = true;
+        everOk = true;
+        rows = [
+            {"k" => "Q", "st" => "oa", "name" => "PT 2", "dur" => 600, "how" => "T", "at" => tValue - 5},
+            {"k" => "F", "st" => "wait", "name" => "とても長い名前の確定がここに入ったとき", "at" => 86311, "dur" => 0},
+            {"k" => "Q", "st" => "wait", "name" => "PT 3", "dur" => 61}
+        ];
+        cue = {"label" => "現場戻り", "target" => tValue + 3600 + 145};
+    }
+}
