@@ -45,6 +45,7 @@ class CmView extends WatchUi.View {
     hidden var anchorTmr = 0;
     hidden var lastK1 = -1;
     hidden var lastK2 = -1;
+    hidden var lastK3 = -1;
     hidden var dirty = true;
 
     // ===== サーバーとの時刻合わせ =====
@@ -114,9 +115,19 @@ class CmView extends WatchUi.View {
         var t = tsec();
         var k1 = t == null ? -1 : t.toLong();
         var k2 = (nowMs() / 1000.0d).toLong();
-        if (dirty || k1 != lastK1 || k2 != lastK2) {
+        // OA中の残り秒が切り替わったときも描き直す(cmview と同じ)
+        var k3 = -1;
+        var n = rows.size() < 3 ? rows.size() : 3;
+        for (var i = 0; i < n; i++) {
+            if (str(rows[i]["st"]).equals("oa")) {
+                k3 = Math.ceil(remainOf(rows[i], t)).toLong();
+                break;
+            }
+        }
+        if (dirty || k1 != lastK1 || k2 != lastK2 || k3 != lastK3) {
             lastK1 = k1;
             lastK2 = k2;
+            lastK3 = k3;
             dirty = false;
             WatchUi.requestUpdate();
         }
