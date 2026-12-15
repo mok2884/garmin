@@ -56,6 +56,7 @@ class CmView extends WatchUi.View {
     hidden var myId = null;
     hidden var pingObj = false;
     hidden var pingFail = 0;
+    hidden var pingCode = null; // 確認用: 最後の ping の返事の番号
 
     function initialize() {
         View.initialize();
@@ -232,6 +233,7 @@ class CmView extends WatchUi.View {
 
     function onPing(code, data) {
         var t1 = System.getTimer();
+        pingCode = code;
         var S = null;
         if (code == 200) {
             if (data instanceof String) {
@@ -448,6 +450,18 @@ class CmView extends WatchUi.View {
             var off = !everOk || System.getTimer() - lastOk > 7000;
             if (off) {
                 txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, everOk ? "切断" : "接続中…", everOk ? C_RED : C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
+            } else {
+                // 確認用(あとで消す): 版の番号と、時刻合わせの状態
+                var d = Config.VER + " ";
+                if (srvMs != null) {
+                    d += "同期" + best[0].toString() + "ms";
+                } else {
+                    d += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
+                }
+                if (best != null && srvMs == null) {
+                    d += " " + best[0].toString() + "ms";
+                }
+                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, d, C_TXT, Graphics.TEXT_JUSTIFY_CENTER);
             }
         }
     }
