@@ -550,7 +550,7 @@ class CmView extends WatchUi.View {
             rf = Graphics.FONT_TINY;
         }
         for (var i = 0; i < n; i++) {
-            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0, tf, tx0, tx1, rf);
+            drawRow(dc, rows[i], t, (ys[i] * sy).toNumber(), (hs[i] * sy).toNumber(), i == 0, tf, [tx0, tx1, rf]);
         }
 
         // --- 現場戻り(いちばん近いもの) ---
@@ -574,7 +574,10 @@ class CmView extends WatchUi.View {
         }
     }
 
-    function drawRow(dc, r, t, yc, h, big, tf, x0, x1, f) {
+    function drawRow(dc, r, t, yc, h, big, tf, lay) {
+        var x0 = lay[0];
+        var x1 = lay[1];
+        var f = lay[2];
         var k = str(r["k"]);
         var st = str(r["st"]);
         var oa = st.equals("oa");
