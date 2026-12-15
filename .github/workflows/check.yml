@@ -1,0 +1,16 @@
+# 確認用(あとで消す): 時刻合わせの書き込みが Firebase に通るかを、返事の番号だけで調べる
+name: check-ping
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          U=$(grep -o 'DB_URL = "[^"]*"' source/Config.mc | cut -d'"' -f2)
+          R=$(grep -o 'ROOM = "[^"]*"' source/Config.mc | cut -d'"' -f2)
+          B="$U/$R/ping"
+          echo "A 数字だけ(cmviewと同じ):"; curl -s -o /tmp/a -w "%{http_code} %{content_type}\n" -X PUT -d '{".sv":"timestamp"}' "$B/wchk0001.json"; head -c 60 /tmp/a | sed 's/[0-9]/9/g'; echo
+          echo "A2 Content-Type JSON つき:"; curl -s -o /tmp/a -w "%{http_code}\n" -X PUT -H 'Content-Type: application/json' -d '{".sv":"timestamp"}' "$B/wchk0001.json"; head -c 60 /tmp/a | sed 's/[0-9]/9/g'; echo
+          echo "B 入れ物つき:"; curl -s -o /tmp/b -w "%{http_code}\n" -X PUT -d '{"t":{".sv":"timestamp"}}' "$B/wchk0002.json"; head -c 60 /tmp/b | sed 's/[0-9]/9/g'; echo
+          echo "C 読み返し:"; curl -s -o /tmp/c -w "%{http_code}\n" -G --data-urlencode 'orderBy="$key"' --data-urlencode 'equalTo="wchk0001"' "$B.json"; head -c 80 /tmp/c | sed 's/[0-9]/9/g'; echo
