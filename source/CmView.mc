@@ -1,3 +1,4 @@
+import Toybox.Application;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
@@ -46,6 +47,16 @@ class CmView extends WatchUi.View {
     hidden var lastK2 = -1;
     hidden var dirty = true;
 
+    // ===== サーバーとの時刻合わせ =====
+    hidden var srvMs = null;
+    hidden var srvTmr = 0;
+    hidden var lastSync = -100000;
+    hidden var best = null;
+    hidden var reqT0 = 0;
+    hidden var myId = null;
+    hidden var pingObj = false;
+    hidden var pingFail = 0;
+
     function initialize() {
         View.initialize();
         if (Config.DEMO) {
@@ -56,7 +67,7 @@ class CmView extends WatchUi.View {
     function onShow() {
         if (tick == null) {
             tick = new Timer.Timer();
-            tick.start(method(:onTick), 250, true);
+            tick.start(method(:onTick), 100, true);
         }
         lastFetch = -100000;
         dirty = true;
@@ -73,10 +84,11 @@ class CmView extends WatchUi.View {
         }
     }
 
-    // ===== 0.25秒ごと =====
+    // ===== 0.1秒ごと(cmview と同じ間隔) =====
     function onTick() as Void {
+        // サーバーと合わせる前の間に合わせ: ウォッチの時計の秒の変わり目を覚えておく
         var s = Time.now().value();
-        if (lastSec != null && s != lastSec) {
+        if (lastSec != null && s != lastSec && anchorMs == null) {
             anchorMs = s.toDouble() * 1000.0d;
             anchorTmr = System.getTimer();
         }
@@ -106,7 +118,11 @@ class CmView extends WatchUi.View {
     }
 
     // ===== 時間 =====
+    // サーバーの時刻(ミリ秒)。サーバーと合わせたあとは、ウォッチの時計を使わない
     function nowMs() {
+        if (srvMs != null) {
+            return srvMs + (System.getTimer() - srvTmr).toDouble();
+        }
         if (anchorMs != null) {
             return anchorMs + (System.getTimer() - anchorTmr).toDouble();
         }
@@ -128,22 +144,59 @@ class CmView extends WatchUi.View {
         return t;
     }
 
-    // ===== Firebase を読む(数秒おき。読むだけ) =====
+    // ===== Firebase を読む(数秒おき) =====
+    // 時刻合わせ(ping)は cmview と同じやり方: 最初と、その後1分ごとに3回。いちばん速く返ってきたものを使う
     function startFetch() as Void {
         busy = true;
         cycle += 1;
-        if (cycle % 3 == 1) {
-            queue = ["timer", "cm", "cue", "cueq"];
-        } else {
-            queue = ["cm"];
+        var q = [];
+        if (srvMs == null ? System.getTimer() - lastSync > 10000 : System.getTimer() - lastSync > 60000) {
+            lastSync = System.getTimer();
+            best = null;
+            q = ["ping", "ping", "ping"];
         }
+        if (cycle % 3 == 1) {
+            q.addAll(["timer", "cm", "cue", "cueq"]);
+        } else {
+            q.add("cm");
+        }
+        queue = q;
         qi = 0;
         next();
+    }
+
+    function did() {
+        if (myId == null) {
+            myId = Application.Storage.getValue("did");
+            if (myId == null) {
+                var a = "abcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+                Math.srand(System.getTimer() + Time.now().value());
+                var id = "w";
+                for (var i = 0; i < 7; i++) {
+                    id += a[(Math.rand() % 36).abs()].toString();
+                }
+                myId = id;
+                Application.Storage.setValue("did", myId);
+            }
+        }
+        return myId;
     }
 
     function next() as Void {
         if (qi >= queue.size()) {
             busy = false;
+            return;
+        }
+        reqT0 = System.getTimer();
+        if (queue[qi].equals("ping")) {
+            // サーバーに今の時刻を入れてもらう(ping の下の、このウォッチ専用の場所だけ)
+            var url = Config.DB_URL + "/" + Config.ROOM + "/ping/" + did() + ".json";
+            var body = pingObj ? {"t" => {".sv" => "timestamp"}} : {".sv" => "timestamp"};
+            Communications.makeWebRequest(url, body, {
+                :method => Communications.HTTP_REQUEST_METHOD_PUT,
+                :headers => {"Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON},
+                :responseType => pingObj ? Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON : Communications.HTTP_RESPONSE_CONTENT_TYPE_TEXT_PLAIN
+            }, method(:onResp));
             return;
         }
         var url = Config.DB_URL + "/" + Config.ROOM + "/" + queue[qi] + ".json";
@@ -156,6 +209,11 @@ class CmView extends WatchUi.View {
     function onResp(code, data) as Void {
         var p = queue[qi];
         qi += 1;
+        if (p.equals("ping")) {
+            onPing(code, data);
+            next();
+            return;
+        }
         // 空の場所は Firebase が null を返すので、-400 になることがある。それも「空」として受け取る
         if (code == 200 || code == -400) {
             if (code != 200) {
@@ -168,6 +226,41 @@ class CmView extends WatchUi.View {
             next();
         } else {
             busy = false; // つながらないときは、次の回にまた試す
+            dirty = true;
+        }
+    }
+
+    function onPing(code, data) {
+        var t1 = System.getTimer();
+        var S = null;
+        if (code == 200) {
+            if (data instanceof String) {
+                S = data.toLong();
+            } else if (data instanceof Dictionary) {
+                S = num(data["t"]);
+            } else {
+                S = num(data);
+            }
+        }
+        if (S == null) {
+            // 数字だけの返事を受け取れないときは、{"t": 時刻} の形に切り替える
+            pingFail += 1;
+            if (pingFail >= 3 && !pingObj) {
+                pingObj = true;
+                pingFail = 0;
+                lastSync = -100000;
+            }
+            return;
+        }
+        pingFail = 0;
+        var rtt = t1 - reqT0;
+        if (best == null || rtt < best[0]) {
+            best = [rtt, S.toDouble() + rtt / 2.0d, t1];
+        }
+        // 3回目のあと(または途中でも、十分速ければ)時計を合わせる
+        if (best[0] < 1500) {
+            srvMs = best[1];
+            srvTmr = best[2];
             dirty = true;
         }
     }

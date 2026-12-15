@@ -2,7 +2,7 @@ import Toybox.Application;
 import Toybox.Lang;
 import Toybox.WatchUi;
 
-// CM進行(表示)をウォッチで見るためのアプリ。読むだけで、Firebase には書かない
+// CM進行(表示)をウォッチで見るためのアプリ。読むだけ。時刻合わせの ping だけ書く(cmview と同じ)
 class CmApp extends Application.AppBase {
     var view = null;
 
