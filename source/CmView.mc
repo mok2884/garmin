@@ -126,6 +126,7 @@ class CmView extends WatchUi.View {
                 break;
             }
         }
+        // 電池の表示は、ほかの描き直しのついでに更新される(1秒に1回以上描き直しているので十分)
         if (dirty || k1 != lastK1 || k2 != lastK2 || k3 != lastK3) {
             lastK1 = k1;
             lastK2 = k2;
@@ -556,22 +557,36 @@ class CmView extends WatchUi.View {
         // --- 現場戻り(いちばん近いもの) ---
         drawBack(dc, t, cx, (212 * sy).toNumber(), (191 * sy).toNumber());
 
-        // --- つながっていないとき ---
+        // --- いちばん下: つながりの状態 と 電池の残量 ---
+        var msg = "";
+        var mcol = C_DIM;
         if (!Config.DEMO) {
             var off = !everOk || System.getTimer() - lastOk > 7000;
             if (off) {
-                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, everOk ? "切断" : "接続中…", everOk ? C_RED : C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
+                msg = everOk ? "切断" : "接続中…";
+                mcol = everOk ? C_RED : C_DIM;
             } else {
-                // 確認用(あとで消す): 版の番号と、時刻合わせの状態
-                var d = Config.VER + " ";
+                // 確認用: 版の番号と、時刻合わせの状態
+                msg = Config.VER + " ";
                 if (srvMs != null) {
-                    d += "同期" + syncRtt.toString() + "ms";
+                    msg += "同期" + syncRtt.toString() + "ms";
                 } else {
-                    d += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
+                    msg += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
                 }
-                txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, d, C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
             }
         }
+        var bat = System.getSystemStats().battery;
+        var bs = bat.toNumber().toString() + "%";
+        var bcol = bat < 20 ? C_RED : C_TXT;
+        var by = (238 * sy).toNumber();
+        var fx = Graphics.FONT_XTINY;
+        var gap = msg.length() > 0 ? 10 : 0;
+        var total = tw(dc, msg, fx) + gap + tw(dc, bs, fx);
+        var bx = cx - total / 2;
+        if (msg.length() > 0) {
+            txt(dc, bx, by, fx, msg, mcol, Graphics.TEXT_JUSTIFY_LEFT);
+        }
+        txt(dc, bx + total, by, fx, bs, bcol, Graphics.TEXT_JUSTIFY_RIGHT);
     }
 
     function drawRow(dc, r, t, yc, h, big, tf, lay) {

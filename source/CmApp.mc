@@ -21,6 +21,20 @@ class CmApp extends Application.AppBase {
 
     function getInitialView() {
         view = new CmView();
-        return [view];
+        return [view, new CmDelegate()];
+    }
+}
+
+// 操作: 右スワイプの「戻る」は無視する(袖が触れて閉じないように)。閉じるのはボタンだけ
+class CmDelegate extends WatchUi.BehaviorDelegate {
+    function initialize() {
+        BehaviorDelegate.initialize();
+    }
+
+    function onSwipe(evt) {
+        if (evt.getDirection() == WatchUi.SWIPE_RIGHT) {
+            return true; // ここで受け止めて、何もしない
+        }
+        return false;
     }
 }
