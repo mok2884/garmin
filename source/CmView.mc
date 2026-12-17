@@ -59,6 +59,8 @@ class CmView extends WatchUi.View {
     hidden var myId = null;
     hidden var pingRtt = 0;
     hidden var lastU = null;
+    hidden var waiting = false;
+    hidden var ignoreN = 0;
     hidden var pendU = null;
     hidden var lastCm = 0;
     hidden var syncRtt = 0; // 確認用: 時計を合わせたときの往復の時間
@@ -106,6 +108,10 @@ class CmView extends WatchUi.View {
         if (!Config.DEMO) {
             if (busy && tm - lastFetch > 15000) {
                 busy = false; // 返事が来ないまま止まったとき
+                if (waiting) {
+                    ignoreN += 1; // あきらめた確認の返事が、あとから届いたら捨てる
+                    waiting = false;
+                }
             }
             if (!busy && tm - lastFetch >= 2000) {
                 lastFetch = tm;
@@ -210,6 +216,7 @@ class CmView extends WatchUi.View {
             // cmview と同じ書き込み: ping の下の、このウォッチ専用の場所に「サーバーの今の時刻」を入れてもらう
             reqT0 = System.getTimer();
             var url = Config.DB_URL + "/" + Config.ROOM + "/ping/" + did() + ".json";
+            waiting = true;
             Communications.makeWebRequest(url, {".sv" => "timestamp"}, {
                 :method => Communications.HTTP_REQUEST_METHOD_PUT,
                 :headers => {"Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON},
@@ -220,6 +227,7 @@ class CmView extends WatchUi.View {
         if (queue[qi].equals("cmu")) {
             // cm の中の u だけ読む(数字だけの返事は受け取れないので、{"u": 数字} の形で読む)
             var url = Config.DB_URL + "/" + Config.ROOM + "/cm.json";
+            waiting = true;
             Communications.makeWebRequest(url, {"orderBy" => "\"$key\"", "equalTo" => "\"u\""}, {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
                 :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
@@ -229,6 +237,7 @@ class CmView extends WatchUi.View {
         if (queue[qi].equals("pingget")) {
             // 入った時刻を読み直す(数字だけの返事はウォッチが受け取れないので、{ID: 時刻} の形で読む)
             var url = Config.DB_URL + "/" + Config.ROOM + "/ping.json";
+            waiting = true;
             Communications.makeWebRequest(url, {"orderBy" => "\"$key\"", "equalTo" => "\"" + did() + "\""}, {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
                 :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
@@ -236,13 +245,33 @@ class CmView extends WatchUi.View {
             return;
         }
         var url = Config.DB_URL + "/" + Config.ROOM + "/" + queue[qi] + ".json";
-        Communications.makeWebRequest(url, null, {
+        waiting = true;
+            Communications.makeWebRequest(url, null, {
             :method => Communications.HTTP_REQUEST_METHOD_GET,
             :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
         }, method(:onResp));
     }
 
     function onResp(code, data) as Void {
+        waiting = false;
+        // あきらめた確認の返事が遅れて届いたら、捨てる
+        if (ignoreN > 0) {
+            ignoreN -= 1;
+            return;
+        }
+        if (!busy || qi >= queue.size()) {
+            return;
+        }
+        try {
+            onResp2(code, data);
+        } catch (e) {
+            // 何かおかしくても落ちずに、次の回にまた試す(画面は自走を続ける)
+            busy = false;
+            dirty = true;
+        }
+    }
+
+    function onResp2(code, data) as Void {
         var p = queue[qi];
         qi += 1;
         if (p.equals("ping")) {
