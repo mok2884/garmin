@@ -52,7 +52,8 @@ class CmView extends WatchUi.View {
     hidden var lastK1 = -1;
     hidden var lastK2 = -1;
     hidden var lastK3 = -1;
-    hidden var dirty = true;
+    var dirty = true;
+    var backAt = null; // 「戻る」を1回押した時刻(2回で終了)
 
     // ===== サーバーとの時刻合わせ =====
     hidden var srvMs = null;
@@ -123,6 +124,10 @@ class CmView extends WatchUi.View {
             }
         }
 
+        if (backAt != null && tm - backAt >= 2000) {
+            backAt = null;
+            dirty = true;
+        }
         // 表示の秒が変わったときだけ描き直す(電池のため)
         var t = tsec();
         var k1 = t == null ? -1 : t.toLong();
@@ -606,6 +611,10 @@ class CmView extends WatchUi.View {
             } else {
                 msg = "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
             }
+        }
+        if (backAt != null) {
+            txt(dc, cx, (238 * sy).toNumber(), Graphics.FONT_XTINY, "もう一度で終了", C_YEL, Graphics.TEXT_JUSTIFY_CENTER);
+            return;
         }
         var bat = System.getSystemStats().battery;
         var bs = bat.toNumber().toString() + "%";
