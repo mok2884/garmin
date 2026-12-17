@@ -20,6 +20,10 @@ class CmView extends WatchUi.View {
     const C_BAND = 0x5B6472;    // OA中の行の帯
     const C_DIM = 0x64748B;     // 遅れている行、確定のOA中の時刻、つながりの表示
     const C_YEL = 0xFFF02A;     // 現場戻り
+    const C_VER = 0x475569;     // いちばん上の版の番号(暗く)
+    const C_BGRN = 0x5FAE6E;    // 電池 50%以上
+    const C_BYEL = 0xC9A227;    // 電池 20〜49%
+    const C_BRED = 0xD65A5A;    // 電池 20%未満
 
     // ===== 読んだデータ =====
     hidden var tOk = false;
@@ -549,7 +553,7 @@ class CmView extends WatchUi.View {
         var ty = (52 * sy).toNumber();
         var cands = [Graphics.FONT_NUMBER_HOT, Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_LARGE];
         var tf = cands[cands.size() - 1];
-        var maxW = 2 * halfW(dc, ty - 14 * sy) - 10;
+        var maxW = 2 * halfW(dc, ty) - 6; // 少しでも大きい文字が入るように、幅はタイマーの真ん中の高さで測る
         for (var i = 0; i < cands.size(); i++) {
             if (tw(dc, "88:88:88", cands[i]) <= maxW) {
                 tf = cands[i];
@@ -586,7 +590,10 @@ class CmView extends WatchUi.View {
         // --- 現場戻り(いちばん近いもの) ---
         drawBack(dc, t, cx, (212 * sy).toNumber(), (191 * sy).toNumber());
 
-        // --- いちばん下: つながりの状態 と 電池の残量 ---
+        // --- いちばん上: 版の番号(暗く小さく) ---
+        txt(dc, cx, (16 * sy).toNumber(), Graphics.FONT_XTINY, Config.VER, C_VER, Graphics.TEXT_JUSTIFY_CENTER);
+
+        // --- いちばん下: 時刻合わせ(またはつながりの状態) と 電池の残量 ---
         var msg = "";
         var mcol = C_DIM;
         if (!Config.DEMO) {
@@ -594,28 +601,28 @@ class CmView extends WatchUi.View {
             if (off) {
                 msg = everOk ? "切断" : "接続中…";
                 mcol = everOk ? C_RED : C_DIM;
+            } else if (srvMs != null) {
+                msg = syncRtt.toString() + "ms";
             } else {
-                // 確認用: 版の番号と、時刻合わせの状態
-                msg = Config.VER + " ";
-                if (srvMs != null) {
-                    msg += "同期" + syncRtt.toString() + "ms";
-                } else {
-                    msg += "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
-                }
+                msg = "未同期" + (pingCode == null ? "" : " " + pingCode.toString());
             }
         }
         var bat = System.getSystemStats().battery;
         var bs = bat.toNumber().toString() + "%";
-        var bcol = bat < 20 ? C_RED : C_TXT;
+        var bcol = bat >= 50 ? C_BGRN : (bat >= 20 ? C_BYEL : C_BRED);
         var by = (238 * sy).toNumber();
         var fx = Graphics.FONT_XTINY;
+        var fb = Graphics.FONT_TINY;
+        if (tw(dc, msg, fx) + 10 + tw(dc, bs, fb) > 2 * halfW(dc, by + 8) - 10) {
+            fb = fx;
+        }
         var gap = msg.length() > 0 ? 10 : 0;
-        var total = tw(dc, msg, fx) + gap + tw(dc, bs, fx);
+        var total = tw(dc, msg, fx) + gap + tw(dc, bs, fb);
         var bx = cx - total / 2;
         if (msg.length() > 0) {
             txt(dc, bx, by, fx, msg, mcol, Graphics.TEXT_JUSTIFY_LEFT);
         }
-        txt(dc, bx + total, by, fx, bs, bcol, Graphics.TEXT_JUSTIFY_RIGHT);
+        txt(dc, bx + total, by, fb, bs, bcol, Graphics.TEXT_JUSTIFY_RIGHT);
     }
 
     function drawRow(dc, r, t, yc, h, big, tf, lay) {
@@ -705,8 +712,20 @@ class CmView extends WatchUi.View {
         if (name.length() == 0) {
             name = "(名前なし)";
         }
-        name = cut(dc, name, f, nx1 - nx0);
-        txt(dc, nx0, yc, f, name, base, Graphics.TEXT_JUSTIFY_LEFT);
+        // 確定の行は、名前だけ小さい文字にして、5文字くらい見えるようにする
+        var nf = f;
+        if (!k.equals("Q")) {
+            var nfs = [f, Graphics.FONT_TINY, Graphics.FONT_XTINY];
+            nf = nfs[nfs.size() - 1];
+            for (var i = 0; i < nfs.size(); i++) {
+                if (tw(dc, "編成枠とて", nfs[i]) <= nx1 - nx0) {
+                    nf = nfs[i];
+                    break;
+                }
+            }
+        }
+        name = cut(dc, name, nf, nx1 - nx0);
+        txt(dc, nx0, yc, nf, name, base, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
     function drawBack(dc, t, cx, yc, lineY) {
